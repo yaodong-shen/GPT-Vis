@@ -193,6 +193,7 @@ export interface G2AnnotationOptions<T extends object> {
   annotations?: RendererAnnotation<T, 'g2'>[];
   mapping: G2AnnotationContext<T>['mapping'];
   themeObject: ReturnType<typeof getThemeObject>;
+  onVisibleData?: (rows: readonly T[]) => void;
 }
 
 /** Bind native marks, source coordinates and shared label layout to a G2 chart. */
@@ -200,7 +201,7 @@ export function bindAnnotations<T extends object>(
   binding: AnnotationBindingOptions<T>,
 ): (() => void) | undefined {
   if (binding.renderer !== 'g2') return;
-  const { chart, chartType, locale, annotations, mapping, themeObject } = binding;
+  const { chart, chartType, locale, annotations, mapping, themeObject, onVisibleData } = binding;
   if (!annotations?.length) return () => {};
   const options = chart.options() as MarkOptions;
   const { baseMarks, viewOptions } = splitSourceOptions(options);
@@ -236,6 +237,7 @@ export function bindAnnotations<T extends object>(
     if (disposed) return [index, mark];
     sourceRows = mark.data;
     visibleData = index.map((i) => mark.data[i]);
+    onVisibleData?.(visibleData);
     return [index, mark];
   };
 
@@ -270,6 +272,11 @@ export function bindAnnotations<T extends object>(
         : Object.entries(row).every(([key, value]) => datum[key as keyof T] === value);
     if (!visibleData.some(same)) return undefined;
     if (!mapping.interval && source.type !== 'interval') {
+      if (source.type === 'point') {
+        const points = sourceGeometry.find(({ data }) => data && same(data))?.points;
+        if (points?.length && points.every((point) => point.every(Number.isFinite)))
+          return coordinate.invert(pointCenter(points)) as Point;
+      }
       const index = sourceRows.findIndex(same);
       const series = sourceGeometry.find((item) => item.seriesIndex?.includes(index));
       if (series) {

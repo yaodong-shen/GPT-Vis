@@ -6,6 +6,7 @@ import {
   connector,
   contribution,
   crossing,
+  dumbbell,
   event,
   first,
   group,
@@ -169,6 +170,8 @@ const components = {
     component: connector as AnnotationComponent<'connector', 'g2' | 'g6'>,
     charts: [...cartesianCharts, 'network-graph'],
   },
+  dumbbell: { component: dumbbell, charts: ['scatter'] },
+  sideColumns: { phase: 'layout', charts: ['bar', 'column', 'scatter', 'bullet'] },
   point: {
     component: point as AnnotationComponent<'point', 'g2' | 'g6'>,
     charts: [...cartesianCharts, 'network-graph'],
@@ -218,9 +221,8 @@ const components = {
   pareto: { component: pareto, charts: ['column'] },
 } as const satisfies {
   [K in AnnotationType]: {
-    component: AnnotationComponent<K>;
     charts: readonly ChartType[];
-  };
+  } & (K extends 'sideColumns' ? { phase: 'layout' } : { component: AnnotationComponent<K> });
 };
 
 /** @internal Read the registered chart support without exposing component implementations. */
@@ -271,21 +273,21 @@ function expandAnnotations<T extends object, R extends AnnotationRenderer>(
   context: AnnotationSources<T>[R],
 ): PreparationEntry<T, R>[] {
   // Validate the whole batch before expanding any semantic component or changing a scene.
-  const entries: PreparationEntry<T, R>[] = annotations.map((annotation) => {
+  const entries: PreparationEntry<T, R>[] = annotations.flatMap((annotation) => {
     const registration = Object.hasOwn(components, annotation.type)
       ? components[annotation.type]
       : undefined;
     // The registry preserves the type/renderer pairing; erase it only at this dynamic lookup.
-    const prepare = (registration &&
+    if (!registration || !(registration.charts as readonly ChartType[]).includes(context.chartType))
+      throw new Error(`Unsupported ${context.chartType} annotation type: ${annotation.type}.`);
+    // Reserved space and tooltip fields are prepared by the source chart before drawing.
+    if ('phase' in registration && renderer === 'g2') return [];
+    const prepare = ('component' in registration &&
       (registration.component as Partial<AnnotationComponent<AnnotationType>>)[renderer]) as
       PreparationEntry<T, R>['prepare'] | undefined;
-    if (
-      !registration ||
-      !prepare ||
-      !(registration.charts as readonly ChartType[]).includes(context.chartType)
-    )
+    if (!prepare)
       throw new Error(`Unsupported ${context.chartType} annotation type: ${annotation.type}.`);
-    return { annotation, prepare };
+    return [{ annotation, prepare }];
   });
   return entries.flatMap((entry) => {
     const { annotation, prepare } = entry;
